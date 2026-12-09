@@ -307,6 +307,96 @@ app.patch('/api/products/:id/stock', async (req, res) => {
   }
 });
 
+// DELETE product (TASK H)
+app.delete('/api/products/:id', async (req, res) => {
+  const productId = Number(req.params.id);
+
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return res.status(400).json({
+      error: 'Invalid product ID',
+    });
+  }
+
+  let client;
+
+  try {
+    client = await pool.connect();
+
+    await client.query('BEGIN');
+
+    // Check if product exists
+    const product = await client.query(
+      'SELECT id FROM products WHERE id = $1',
+      [productId]
+    );
+
+    if (product.rowCount === 0) {
+      await client.query('ROLLBACK');
+
+      return res.status(404).json({
+        error: 'Product not found',
+      });
+    }
+
+    // Check if product has existing orders
+    const orderCheck = await client.query(
+      `SELECT id
+       FROM order_items
+       WHERE product_id = $1
+       LIMIT 1`,
+      [productId]
+    );
+
+    if (orderCheck.rowCount > 0) {
+      await client.query('ROLLBACK');
+
+      return res.status(409).json({
+        error: 'Cannot delete this product because it has existing orders.',
+      });
+    }
+
+    // Delete inventory record first
+    await client.query(
+      'DELETE FROM inventory WHERE product_id = $1',
+      [productId]
+    );
+
+    // Delete product
+    await client.query(
+      'DELETE FROM products WHERE id = $1',
+      [productId]
+    );
+
+    await client.query('COMMIT');
+
+    res.json({
+      success: true,
+      message: 'Product deleted successfully',
+      productId,
+    });
+
+  } catch (err) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('ROLLBACK ERROR:', rollbackError.message);
+      }
+    }
+
+    console.error('DELETE PRODUCT ERROR:', err);
+
+    res.status(500).json({
+      error: err.message,
+    });
+
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+});
+
 // POST upload image
 app.post('/api/upload-image', async (req, res) => {
   try {
