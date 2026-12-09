@@ -1,11 +1,13 @@
 
 require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
 const cloudinary = require('cloudinary').v2;
 
 const app = express();
+
 app.use(cors());
 app.use(express.json({ limit: '20mb' }));
 
@@ -29,12 +31,15 @@ async function uploadImage(imageSource) {
       folder: 'threadsync/products',
       resource_type: 'image',
     });
+
     return result.secure_url;
   } catch (err) {
     console.warn('Cloudinary upload failed:', err.message);
+
     if (imageSource && imageSource.startsWith('http')) {
       return imageSource;
     }
+
     throw err;
   }
 }
@@ -55,6 +60,7 @@ app.get('/api/products', async (req, res) => {
       LEFT JOIN inventory i ON p.id = i.product_id
       ORDER BY p.id
     `);
+
     res.json(result.rows);
   } catch (err) {
     console.error('GET PRODUCTS ERROR:', err);
@@ -62,15 +68,50 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
-// GET categories
+// GET all categories
 app.get('/api/categories', async (req, res) => {
   try {
     const result = await pool.query(
       'SELECT id, name FROM categories ORDER BY id'
     );
+
     res.json(result.rows);
   } catch (err) {
     console.error('GET CATEGORIES ERROR:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST create category (TASK F)
+app.post('/api/categories', async (req, res) => {
+  const name = req.body.name?.trim();
+
+  if (!name) {
+    return res.status(400).json({
+      error: 'Category name is required',
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      `INSERT INTO categories (name)
+       VALUES ($1)
+       RETURNING id, name`,
+      [name]
+    );
+
+    res.status(201).json({
+      success: true,
+      category: result.rows[0],
+    });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({
+        error: 'This category already exists',
+      });
+    }
+
+    console.error('CREATE CATEGORY ERROR:', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -81,7 +122,7 @@ app.post('/api/products', async (req, res) => {
 
   if (!name || price === undefined) {
     return res.status(400).json({
-      error: 'name and price are required'
+      error: 'name and price are required',
     });
   }
 
@@ -115,9 +156,8 @@ app.post('/api/products', async (req, res) => {
     res.json({
       success: true,
       id: productRes.rows[0].id,
-      image_url
+      image_url,
     });
-
   } catch (err) {
     if (client) {
       try {
@@ -130,9 +170,8 @@ app.post('/api/products', async (req, res) => {
     console.error('CREATE PRODUCT ERROR:', err);
 
     res.status(500).json({
-      error: err.message
+      error: err.message,
     });
-
   } finally {
     if (client) {
       client.release();
@@ -170,7 +209,6 @@ app.put('/api/products/:id', async (req, res) => {
     }
 
     res.json({ success: true });
-
   } catch (err) {
     console.error('UPDATE PRODUCT ERROR:', err);
     res.status(500).json({ error: err.message });
@@ -182,6 +220,7 @@ app.post('/api/upload-image', async (req, res) => {
   try {
     const { imageSource } = req.body;
     const url = await uploadImage(imageSource);
+
     res.json({ success: true, url });
   } catch (err) {
     console.error('UPLOAD IMAGE ERROR:', err);
@@ -218,8 +257,8 @@ app.post('/api/store-checkout', async (req, res) => {
     }
 
     await client.query('COMMIT');
-    res.json({ success: true });
 
+    res.json({ success: true });
   } catch (err) {
     if (client) {
       try {
@@ -231,7 +270,6 @@ app.post('/api/store-checkout', async (req, res) => {
 
     console.error('STORE CHECKOUT ERROR:', err);
     res.status(500).json({ error: err.message });
-
   } finally {
     if (client) client.release();
   }
@@ -256,9 +294,10 @@ app.post('/api/sync-sales', async (req, res) => {
 
     if (orderRes.rowCount === 0) {
       await client.query('COMMIT');
+
       return res.json({
         success: true,
-        message: 'Already synced'
+        message: 'Already synced',
       });
     }
 
@@ -279,8 +318,8 @@ app.post('/api/sync-sales', async (req, res) => {
     }
 
     await client.query('COMMIT');
-    res.json({ success: true });
 
+    res.json({ success: true });
   } catch (err) {
     if (client) {
       try {
@@ -292,7 +331,6 @@ app.post('/api/sync-sales', async (req, res) => {
 
     console.error('SYNC SALES ERROR:', err);
     res.status(500).json({ error: err.message });
-
   } finally {
     if (client) client.release();
   }
@@ -310,7 +348,6 @@ app.get('/api/sync-inventory', async (req, res) => {
     `);
 
     res.json(result.rows);
-
   } catch (err) {
     console.error('SYNC INVENTORY ERROR:', err);
     res.status(500).json({ error: err.message });
