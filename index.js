@@ -215,6 +215,98 @@ app.put('/api/products/:id', async (req, res) => {
   }
 });
 
+// PATCH adjust product stock (TASK G)
+app.patch('/api/products/:id/stock', async (req, res) => {
+  const productId = Number(req.params.id);
+  const { adjustment } = req.body;
+
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return res.status(400).json({
+      error: 'Invalid product ID',
+    });
+  }
+
+  if (!Number.isInteger(adjustment) || adjustment === 0) {
+    return res.status(400).json({
+      error: 'Adjustment must be a non-zero whole number',
+    });
+  }
+
+  let client;
+
+  try {
+    client = await pool.connect();
+
+    await client.query('BEGIN');
+
+    const result = await client.query(
+      `SELECT quantity
+       FROM inventory
+       WHERE product_id = $1
+       FOR UPDATE`,
+      [productId]
+    );
+
+    if (result.rowCount === 0) {
+      await client.query('ROLLBACK');
+
+      return res.status(404).json({
+        error: 'Product inventory not found',
+      });
+    }
+
+    const currentStock = Number(result.rows[0].quantity);
+    const newStock = currentStock + adjustment;
+
+    if (newStock < 0) {
+      await client.query('ROLLBACK');
+
+      return res.status(400).json({
+        error: 'Stock cannot be negative',
+        currentStock,
+      });
+    }
+
+    await client.query(
+      `UPDATE inventory
+       SET quantity = $1
+       WHERE product_id = $2`,
+      [newStock, productId]
+    );
+
+    await client.query('COMMIT');
+
+    res.json({
+      success: true,
+      message: 'Stock adjusted successfully',
+      productId,
+      previousStock: currentStock,
+      adjustment,
+      newStock,
+    });
+
+  } catch (err) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('ROLLBACK ERROR:', rollbackError.message);
+      }
+    }
+
+    console.error('STOCK ADJUSTMENT ERROR:', err);
+
+    res.status(500).json({
+      error: err.message,
+    });
+
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+});
+
 // POST upload image
 app.post('/api/upload-image', async (req, res) => {
   try {
@@ -354,6 +446,7 @@ app.get('/api/sync-inventory', async (req, res) => {
   }
 });
 
+// Start server
 const PORT = process.env.PORT || 3001;
 
 app.listen(PORT, () => {
